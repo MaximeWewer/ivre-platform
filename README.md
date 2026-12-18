@@ -117,6 +117,8 @@ IVRE is built from the last commit of its `master` branch, without any patch: ea
 
 The scanner has no chart: it belongs on a machine of its own, outside of the cluster that holds the results.
 
+The database is either your own MongoDB, given as a URL in a Secret, or a replica set that the chart asks from the [MongoDB Controllers for Kubernetes](https://github.com/mongodb/mongodb-kubernetes) with `mongodb.community.enabled`. The operator must be installed and watch the namespace. Its images can be pinned by digest with `mongodb.community.images`, and only the pods of IVRE reach the database.
+
 ## Docker Compose
 
 ```bash
@@ -130,13 +132,13 @@ The web interface listens on <http://127.0.0.1:8080>, without authentication.
 
 ```bash
 make images test          # build, scan a test network in both modes, import and check the results
-make test-kind            # install the chart in a temporary kind cluster
+make test-kind            # install the chart in a temporary kind cluster, with your own MongoDB then with the operator
 make lint template kubeconform lint-images docs
 images/ivre/update.sh          # regenerate the lock file when the dependencies of IVRE change
 images/scanner/update.sh       # move to the last release of each tool
 ```
 
-Two workflows, both started by hand: `release images`, then `release charts`. The `appVersion` of the chart is the version of the images.
+Two workflows, both started by hand: `release images`, then `release charts`. The chart takes the last release of the images as its `appVersion`.
 
 ## Verify
 

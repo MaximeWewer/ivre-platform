@@ -49,4 +49,34 @@ if kubectl -n ivre exec deploy/ivre -c web -- /usr/bin/python3 -c \
     "import socket; socket.create_connection(('1.1.1.1', 443), 5)" 2>/dev/null; then
     echo "the web pod reaches Internet"; exit 1
 fi
+# Same chart with a database from the operator, images pinned by digest.
+helm uninstall ivre -n ivre --wait
+helm install mongodb-operator mongodb-kubernetes --repo https://mongodb.github.io/helm-charts \
+    --version 1.17.0 -n mongodb-operator --create-namespace --wait --timeout 5m \
+    --set operator.watchNamespace=ivre --set 'operator.watchedResources={mongodbcommunity}' \
+    --set operator.telemetry.enabled=false
+kubectl -n ivre create secret generic ivre-mongodb-password --from-literal=password=only-for-the-tests-0123
+helm install ivre charts/ivre -n ivre -f tests/kind-operator-values.yaml --wait --timeout 10m \
+    --set "image.repository=${IVRE_IMAGE%:*}" --set-string "image.tag=${IVRE_IMAGE##*:}"
+helm test ivre -n ivre --timeout 5m
+kubectl -n ivre exec deploy/ivre -c web -- /usr/bin/python3 /opt/platform/launcher.py ivre view --count
+kubectl -n ivre get pod ivre-mongodb-0 -o jsonpath='{.spec.containers[*].image}' | grep -q '@sha256:.*@sha256:'
+
+# Only IVRE reaches the database.
+kubectl -n ivre apply -f - <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: probe}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: $IVRE_IMAGE
+      imagePullPolicy: Never
+      command: [/usr/bin/python3, -c, "import socket; socket.create_connection(('ivre-mongodb-svc', 27017), 5)"]
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+EOF
+kubectl -n ivre wait pod/probe --for=jsonpath='{.status.phase}'=Failed --timeout 60s \
+    || { echo "a pod that is not IVRE reaches the database"; exit 1; }
 echo "all tests passed"

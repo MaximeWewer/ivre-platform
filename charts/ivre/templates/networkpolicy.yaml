@@ -59,4 +59,27 @@ spec:
         {{- with $np.ingressFrom }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+{{- if .Values.mongodb.community.enabled }}
+---
+# Database: reached by IVRE and by its own members only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-mongodb
+  labels:
+    {{- include "ivre.labels" (dict "root" . "component" "mongodb") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app: {{ $name }}-mongodb-svc}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{protocol: TCP, port: 27017}]
+      from:
+        - podSelector:
+            matchLabels: {app: {{ $name }}-mongodb-svc}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "ivre.name" . | quote }}
+              app.kubernetes.io/instance: {{ .Release.Name | quote }}
+{{- end }}
 {{- end }}

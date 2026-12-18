@@ -34,6 +34,17 @@ mongodb:
     resources:
       requests: {cpu: 250m, memory: 1Gi}
       limits: {memory: 4Gi}
+    # -- Resources of the agent that runs next to the server
+    agentResources:
+      requests: {cpu: 100m, memory: 200Mi}
+      limits: {memory: 500Mi}
+    # Full image references, such as `quay.io/mongodb/mongodb-agent:<tag>@sha256:<digest>`, for clusters that
+    # only admit images pinned by digest. Empty: the images of the operator. `server` must match `version`.
+    images:
+      server: ""
+      agent: ""
+      readinessProbe: ""
+      versionUpgradeHook: ""
     # -- Merged into the `spec` of the resource
     extraSpec: {}
 
@@ -99,7 +110,7 @@ ingress:
   tlsSecret: ""
 
 networkPolicy:
-  # -- Isolate the pods of IVRE
+  # -- Isolate the pods of IVRE, and let only them reach the database of `mongodb.community`
   enabled: true
   # -- Who reaches the web interface, as NetworkPolicy peers. Empty: nobody but `helm test`
   ingressFrom: []

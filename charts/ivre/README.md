@@ -107,8 +107,13 @@ The pods of the `MongoDBCommunity` resource are not covered: they belong to the 
 | jwt.issuer | string | `""` | Expected `iss` claim |
 | jwt.jwksUrl | string | `""` | Public keys of the proxy, such as https://teleport.example.com/.well-known/jwks.json |
 | jwt.roles | list | `[]` | Roles of the proxy that may use IVRE |
+| mongodb.community.agentResources | object | `{"limits":{"memory":"500Mi"},"requests":{"cpu":"100m","memory":"200Mi"}}` | Resources of the agent that runs next to the server |
 | mongodb.community.enabled | bool | `false` | Create a `MongoDBCommunity` resource and use it |
 | mongodb.community.extraSpec | object | `{}` | Merged into the `spec` of the resource |
+| mongodb.community.images.agent | string | `""` |  |
+| mongodb.community.images.readinessProbe | string | `""` |  |
+| mongodb.community.images.server | string | `""` |  |
+| mongodb.community.images.versionUpgradeHook | string | `""` |  |
 | mongodb.community.members | int | `1` | Members of the replica set |
 | mongodb.community.passwordSecret | string | `""` | Secret that holds the password of the `ivre` user, under the key `password` |
 | mongodb.community.persistence.size | string | `"50Gi"` |  |
@@ -120,7 +125,7 @@ The pods of the `MongoDBCommunity` resource are not covered: they belong to the 
 | mongodb.existingSecret | string | `""` | Secret that holds the URL of your own MongoDB, such as `mongodb://user:password@host/ivre?authSource=ivre` |
 | mongodb.secretKey | string | `"url"` | Key of the URL in this Secret |
 | nameOverride | string | `""` | Override the chart name in the labels |
-| networkPolicy.enabled | bool | `true` | Isolate the pods of IVRE |
+| networkPolicy.enabled | bool | `true` | Isolate the pods of IVRE, and let only them reach the database of `mongodb.community` |
 | networkPolicy.extraEgress | list | `[]` | Other egress rules, as NetworkPolicy egress rules: public keys of the proxy, bucket |
 | networkPolicy.ingressFrom | list | `[]` | Who reaches the web interface, as NetworkPolicy peers. Empty: nobody but `helm test` |
 | networkPolicy.mongodbEgress | list | `[]` | Egress rules to your own MongoDB. Not needed with `mongodb.community.enabled` |

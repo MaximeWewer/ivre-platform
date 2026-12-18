@@ -14,6 +14,10 @@ on:
         description: "Override version (format YYYY.M.X, no leading v). Empty = auto-increment."
         required: false
         type: string
+      app_version:
+        description: "Release of the images to ship (format YYYY.M.X). Empty = the last one."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -117,13 +121,27 @@ jobs:
           sed -i -E "0,/^version:/s/^version:.*/version: ${VERSION}/" "${CHART_DIR}/Chart.yaml"
           grep -q "^version: ${VERSION}$" "${CHART_DIR}/Chart.yaml"
 
+      # The chart ships the last release of the images, unless another one is asked for.
+      - name: Stamp the release of the images into Chart.yaml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ inputs.app_version }}
+        run: |
+          set -euo pipefail
+          APP="${APP_VERSION:-$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)}"
+          APP="${APP#v}"
+          echo "$APP" | grep -qE '^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$' \
+            || { echo "::error::no release of the images found: run 'release images' first"; exit 1; }
+          sed -i -E "s/^appVersion:.*/appVersion: \"${APP}\"/" "${CHART_DIR}/Chart.yaml"
+          grep -q "^appVersion: \"${APP}\"$" "${CHART_DIR}/Chart.yaml"
+
       - name: Check that its images are published
         run: |
           set -euo pipefail
           APP=$(sed -n 's/^appVersion: "\(.*\)"/\1/p' "${CHART_DIR}/Chart.yaml")
           grep -o 'ghcr.io/maximewewer/[a-z-]*' "${CHART_DIR}/values.yaml" | sort -u | while read -r image; do
             docker buildx imagetools inspect "$image:$APP" >/dev/null \
-              || { echo "::error::$image:$APP does not exist: release the images, or fix appVersion"; exit 1; }
+              || { echo "::error::$image:$APP does not exist: run 'release images' first"; exit 1; }
           done
 
       - name: Lint and render (fail-fast)

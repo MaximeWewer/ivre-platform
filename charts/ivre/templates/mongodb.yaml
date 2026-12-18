@@ -1,6 +1,16 @@
 {{- if .Values.mongodb.community.enabled }}
 {{- $name := printf "%s-mongodb" (include "ivre.fullname" .) }}
 {{- $db := .Values.mongodb.community }}
+{{- $img := $db.images }}
+{{- $mongod := dict "name" "mongod" "resources" $db.resources }}
+{{- $agent := dict "name" "mongodb-agent" "resources" $db.agentResources }}
+{{- if $img.server }}{{- $_ := set $mongod "image" $img.server }}{{- end }}
+{{- if $img.agent }}{{- $_ := set $agent "image" $img.agent }}{{- end }}
+{{- $pod := dict "containers" (list $mongod $agent) }}
+{{- $init := list }}
+{{- if $img.versionUpgradeHook }}{{- $init = append $init (dict "name" "mongod-posthook" "image" $img.versionUpgradeHook) }}{{- end }}
+{{- if $img.readinessProbe }}{{- $init = append $init (dict "name" "mongodb-agent-readinessprobe" "image" $img.readinessProbe) }}{{- end }}
+{{- if $init }}{{- $_ := set $pod "initContainers" $init }}{{- end }}
 {{- $spec := dict
   "type" "ReplicaSet"
   "members" $db.members
@@ -13,7 +23,7 @@
     "scramCredentialsSecretName" (printf "%s-ivre" $name)
     "roles" (list (dict "name" "readWrite" "db" "ivre"))))
   "statefulSet" (dict "spec" (dict
-    "template" (dict "spec" (dict "containers" (list (dict "name" "mongod" "resources" $db.resources))))
+    "template" (dict "spec" $pod)
     "volumeClaimTemplates" (list (dict
       "metadata" (dict "name" "data-volume")
       "spec" (merge

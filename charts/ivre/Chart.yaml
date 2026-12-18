@@ -4,7 +4,7 @@ description: IVRE, the network recon framework, with its web interface, single s
 type: application
 # Stamped by release-charts.yml, do not bump it by hand.
 version: 0.0.0
-# Release of the images of this repository.
+# Release of the images of this repository, stamped as well: the last one.
 appVersion: "0.0.0"
 kubeVersion: ">=1.28.0-0"
 keywords: [ivre, nmap, nuclei, attack-surface, easm]
