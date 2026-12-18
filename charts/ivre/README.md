@@ -116,8 +116,9 @@ The pods of the `MongoDBCommunity` resource are not covered: they belong to the 
 | mongodb.community.images.versionUpgradeHook | string | `""` |  |
 | mongodb.community.members | int | `1` | Members of the replica set |
 | mongodb.community.passwordSecret | string | `""` | Secret that holds the password of the `ivre` user, under the key `password` |
+| mongodb.community.persistence.logsSize | string | `"2Gi"` | Volume of the logs of the server |
 | mongodb.community.persistence.size | string | `"50Gi"` |  |
-| mongodb.community.persistence.storageClass | string | `""` |  |
+| mongodb.community.persistence.storageClass | string | `""` | Applied to both volumes |
 | mongodb.community.resources.limits.memory | string | `"4Gi"` |  |
 | mongodb.community.resources.requests.cpu | string | `"250m"` |  |
 | mongodb.community.resources.requests.memory | string | `"1Gi"` |  |

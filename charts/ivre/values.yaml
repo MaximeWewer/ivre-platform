@@ -30,6 +30,9 @@ mongodb:
     passwordSecret: ""
     persistence:
       size: 50Gi
+      # -- Volume of the logs of the server
+      logsSize: 2Gi
+      # -- Applied to both volumes
       storageClass: ""
     resources:
       requests: {cpu: 250m, memory: 1Gi}

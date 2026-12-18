@@ -3,7 +3,7 @@ mongodb:
   community:
     enabled: true
     passwordSecret: ivre-mongodb-password
-    persistence: {size: 1Gi}
+    persistence: {size: 1Gi, logsSize: 1Gi}
     resources:
       requests: {cpu: 100m, memory: 256Mi}
     images:

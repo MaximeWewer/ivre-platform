@@ -11,6 +11,12 @@
 {{- if $img.versionUpgradeHook }}{{- $init = append $init (dict "name" "mongod-posthook" "image" $img.versionUpgradeHook) }}{{- end }}
 {{- if $img.readinessProbe }}{{- $init = append $init (dict "name" "mongodb-agent-readinessprobe" "image" $img.readinessProbe) }}{{- end }}
 {{- if $init }}{{- $_ := set $pod "initContainers" $init }}{{- end }}
+{{- $claims := list }}
+{{- range $volume, $size := dict "data-volume" $db.persistence.size "logs-volume" $db.persistence.logsSize }}
+{{- $claim := dict "accessModes" (list "ReadWriteOnce") "resources" (dict "requests" (dict "storage" $size)) }}
+{{- if $db.persistence.storageClass }}{{- $_ := set $claim "storageClassName" $db.persistence.storageClass }}{{- end }}
+{{- $claims = append $claims (dict "metadata" (dict "name" $volume) "spec" $claim) }}
+{{- end }}
 {{- $spec := dict
   "type" "ReplicaSet"
   "members" $db.members
@@ -24,11 +30,7 @@
     "roles" (list (dict "name" "readWrite" "db" "ivre"))))
   "statefulSet" (dict "spec" (dict
     "template" (dict "spec" $pod)
-    "volumeClaimTemplates" (list (dict
-      "metadata" (dict "name" "data-volume")
-      "spec" (merge
-        (dict "accessModes" (list "ReadWriteOnce") "resources" (dict "requests" (dict "storage" $db.persistence.size)))
-        (ternary (dict "storageClassName" $db.persistence.storageClass) (dict) (ne $db.persistence.storageClass "")))))))
+    "volumeClaimTemplates" $claims))
 }}
 # Needs the MongoDB Controllers for Kubernetes. The URL of the `ivre` user lands in the Secret
 # <name>-ivre-ivre.
