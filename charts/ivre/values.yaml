@@ -86,7 +86,7 @@ import:
   enabled: false
   # -- When to look for new runs
   schedule: "*/30 * * * *"
-  # -- Number of last runs shown in the web interface
+  # -- Number of last runs of each scanner source shown in the web interface
   viewRuns: 1
   # -- Days of scan history kept, 0 to keep everything
   keepDays: 90

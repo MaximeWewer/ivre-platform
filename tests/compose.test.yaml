@@ -67,6 +67,7 @@ services:
     environment:
       <<: *scanner-env
       SCAN_TYPE: syn
+      SCAN_SOURCE: test-scanner-syn
       SCAN_STAGES: ports,udp,names,services,web,tls
       SCAN_UDP_PORTS: "5353,9"
       SCAN_RETRIES: "1"

@@ -95,7 +95,7 @@ The pods of the `MongoDBCommunity` resource are not covered: they belong to the 
 | import.s3.existingSecret | string | `""` | Secret that holds the keys `access-key` and `secret-key`. Read access is enough |
 | import.s3.region | string | `"us-east-1"` |  |
 | import.schedule | string | `"*/30 * * * *"` | When to look for new runs |
-| import.viewRuns | int | `1` | Number of last runs shown in the web interface |
+| import.viewRuns | int | `1` | Number of last runs of each scanner source shown in the web interface |
 | ingress.annotations | object | `{}` |  |
 | ingress.className | string | `""` |  |
 | ingress.enabled | bool | `false` |  |

@@ -96,9 +96,11 @@ def test_results(step):
     check('service identified by Nmap', bool(ports[8080].get('service_name')), str(ports[8080]))
     scripts = {script['id'] for port in host.get('ports', []) for script in port.get('scripts', [])}
     check('web server described by httpx', any('httpx' in name for name in scripts), str(sorted(scripts)))
-    check('source kept', host.get('source') == ['test-scanner'] or host.get('source') == 'test-scanner', str(host.get('source')))
+    sources = host.get('source') if isinstance(host.get('source'), list) else [host.get('source')]
+    expected = ['test-scanner'] if step == 'first' else ['test-scanner', 'test-scanner-syn']
+    check('one run of each source in the view', sorted(sources) == expected, str(sources))
     runs = [category for category in host.get('categories', []) if category.startswith('run-')]
-    check('one run in the view', len(runs) == 1, str(runs))
+    check('one run per source', len(runs) == len(expected), str(runs))
     if step == 'second':
         udp = [port['port'] for port in hosts.get(UDP_TARGET, {}).get('ports', [])
                if port.get('protocol') == 'udp' and port.get('state_state') == 'open']

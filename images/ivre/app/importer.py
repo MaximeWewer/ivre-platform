@@ -11,7 +11,7 @@ read: the imported runs are remembered in the database.
 Settings:
     S3_*                see s3.py
     IVRE_IMPORT_DIR     read this directory instead of a bucket
-    IVRE_VIEW_RUNS      number of last runs shown in the view, 1 by default
+    IVRE_VIEW_RUNS      number of last runs of each source shown in the view, 1 by default
     IVRE_KEEP_DAYS      days of scan history kept, 90 by default, 0 to keep everything
 """
 
@@ -116,13 +116,19 @@ def import_run(store, run):
             message = ivre('scan2db', '-c', categories, '-s', manifest['source'], path)[0]
             logger.info('%s/%s: %s', run, entry['name'], message)
             imported += 1
-    return imported
+    return imported, manifest['source']
 
 
 def rebuild_view(collection, count):
     from ivre.db import db  # pylint: disable=import-outside-toplevel
 
-    runs = [doc['_id'] for doc in collection.find({'files': {'$gt': 0}}).sort('_id', -1).limit(count)]
+    # The last runs of each source: a daily scan does not hide a weekly one.
+    kept = {}
+    for doc in collection.find({'files': {'$gt': 0}}).sort('_id', -1):
+        last = kept.setdefault(doc.get('source'), [])
+        if len(last) < count:
+            last.append(doc['_id'])
+    runs = sorted((run for last in kept.values() for run in last), reverse=True)
     db.view.init()
     for run in reversed(runs):
         ivre('db2view', 'nmap', '--category', f'run-{run}')
@@ -155,7 +161,7 @@ def main(args):
         if run in known:
             continue
         try:
-            files = import_run(store, run)
+            files, source = import_run(store, run)
         except InvalidRun as error:
             # Recorded, so that a broken run is reported once and not retried forever.
             logger.error('%s: refused: %s', run, error)
@@ -163,7 +169,8 @@ def main(args):
                                    'files': 0, 'error': str(error)})
             failed += 1
             continue
-        collection.insert_one({'_id': run, 'imported': datetime.datetime.now(datetime.timezone.utc), 'files': files})
+        collection.insert_one({'_id': run, 'imported': datetime.datetime.now(datetime.timezone.utc), 'files': files,
+                               'source': source})
         logger.info('%s: %d file(s) imported', run, files)
         changed = changed or files > 0
     if changed:
