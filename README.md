@@ -4,7 +4,7 @@ Hardened container images and a Helm chart to watch what a network exposes: a sc
 
 - **Distroless and non-root**: no shell, package manager, pip or compiler in the images.
 - Works with a read-only root filesystem. No Linux capability, except `NET_RAW` for a SYN scan.
-- Sources, Python packages, tools, Nuclei templates and base images are pinned by hash.
+- Python packages, tools, Nuclei templates and base images are pinned by hash. IVRE follows its main branch.
 - The scanner refuses to start when a target is outside of its perimeter.
 - No default password, and no account to create with single sign-on.
 
@@ -100,7 +100,7 @@ There is no shell: everything goes through `launcher.py`.
 | `IVRE_VIEW_RUNS` | `1` | Number of last runs shown in the web interface |
 | `IVRE_KEEP_DAYS` | `90` | Days of scan history kept, `0` to keep everything |
 
-IVRE is built from a pinned commit of its `master` branch, without any patch. Differences with a standard IVRE:
+IVRE is built from the last commit of its `master` branch, without any patch: each build follows the branch, and `ivre version` shows the commit. A release records the commit it was built from in its notes. Build with `--build-arg IVRE_REF=<tag or commit>` to stay on a given version. The Python dependencies stay locked by hash. Differences with a standard IVRE:
 
 - One process serves the interface and the API, with gunicorn, instead of nginx, uWSGI and DokuWiki.
 - The view holds the last run only, so a closed port disappears from the interface. The history stays in the scan database: `ivre scancli`.
@@ -132,7 +132,7 @@ The web interface listens on <http://127.0.0.1:8080>, without authentication.
 make images test          # build, scan a test network in both modes, import and check the results
 make test-kind            # install the chart in a temporary kind cluster
 make lint template kubeconform lint-images docs
-images/ivre/update.sh master   # move to the last commit of IVRE, regenerates the lock file
+images/ivre/update.sh          # regenerate the lock file when the dependencies of IVRE change
 images/scanner/update.sh       # move to the last release of each tool
 ```
 

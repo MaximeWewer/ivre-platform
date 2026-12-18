@@ -6,8 +6,9 @@
 # Build:
 #   docker build -f images/ivre/Dockerfile -t ivre images
 
-ARG IVRE_VERSION=0.9.22.dev334
-ARG IVRE_COMMIT=44b98d4b8e8990bf5bf4043dced8b96ba87e2219
+# Branch, tag or commit of IVRE. A branch is resolved again at each build: the image
+# follows its last commit. A release records the commit it was built from.
+ARG IVRE_REF=master
 
 # distroless only ships the Python of Debian: PYTHON_IMAGE also gives the one of
 # the final image.
@@ -20,23 +21,30 @@ FROM ${RUNTIME_IMAGE} AS runtime-base
 # IVRE sources
 FROM ${PYTHON_IMAGE} AS source
 
-ARG IVRE_COMMIT
+ARG IVRE_REF
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends git ca-certificates
 
+# BuildKit resolves the reference at each build: a new commit is never hidden by the cache.
+ADD --keep-git-dir=true https://github.com/ivre/ivre.git#${IVRE_REF} /src
+
+# Same rule as the setuptools-scm settings of IVRE: next patch version and distance to
+# the last tag, which need the history. The commit ends the version: "ivre version" shows it.
 WORKDIR /src
-RUN git init -q . && \
-    git remote add origin https://github.com/ivre/ivre.git && \
-    git fetch -q --depth 1 origin "${IVRE_COMMIT}" && \
-    git checkout -q FETCH_HEAD && \
-    rm -rf .git
+RUN commit=$(git rev-parse HEAD) && \
+    git clone -q --filter=blob:none --no-checkout https://github.com/ivre/ivre.git /history && \
+    described=$(git -C /history describe --tags --match 'v*' --long "$commit") && \
+    tag=${described%-*-*} && distance=${described%-*} && distance=${distance##*-} && \
+    version=${tag#v} && \
+    if [ "$distance" != 0 ]; then version="${version%.*}.$((${version##*.} + 1)).dev${distance}"; fi && \
+    echo "${version}+g${commit%"${commit#????????}"}" > .platform-version && \
+    cat .platform-version && \
+    rm -rf .git /history
 
 
 # Locked dependencies, then IVRE itself
 FROM ${PYTHON_IMAGE} AS python-deps
-
-ARG IVRE_VERSION
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
@@ -48,7 +56,7 @@ RUN pip install --require-hashes --only-binary :all: \
 
 # The sources come without git history: the version is given.
 COPY --from=source /src /build/ivre
-RUN SETUPTOOLS_SCM_PRETEND_VERSION="${IVRE_VERSION}" \
+RUN SETUPTOOLS_SCM_PRETEND_VERSION="$(cat /build/ivre/.platform-version)" \
         pip install --no-deps --prefix /opt/ivre-dist /build/ivre && \
     cp -R /opt/ivre-dist/lib/python*/site-packages/ivre* /opt/site-packages/ && \
     mkdir -p /opt/ivre/share/ivre/web && \
@@ -77,8 +85,7 @@ RUN python_runtime.sh /rootfs && \
 
 FROM runtime-base
 
-ARG IVRE_VERSION
-ARG IVRE_COMMIT
+ARG IVRE_REF
 ARG VERSION=dev
 
 LABEL org.opencontainers.image.title="ivre" \
@@ -86,8 +93,7 @@ LABEL org.opencontainers.image.title="ivre" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.source="https://github.com/MaximeWewer/ivre-platform" \
       org.opencontainers.image.licenses="GPL-3.0-or-later" \
-      rocks.ivre.version="${IVRE_VERSION}" \
-      rocks.ivre.commit="${IVRE_COMMIT}"
+      rocks.ivre.ref="${IVRE_REF}"
 
 ENV PYTHONPATH=/opt/platform:/opt/site-packages \
     PYTHONDONTWRITEBYTECODE=1 \

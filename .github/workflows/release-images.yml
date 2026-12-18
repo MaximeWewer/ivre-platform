@@ -51,15 +51,13 @@ jobs:
           fi
           git rev-parse -q --verify "refs/tags/v$V" >/dev/null \
             && { echo "::error::tag v$V already exists"; exit 1; }
-          pinned() { # <file> <prefix>
-            local version commit
-            version=$(sed -n "s/^ARG $2_VERSION=//p" "$1")
-            commit=$(sed -n "s/^ARG $2_COMMIT=//p" "$1")
-            echo "$version (commit ${commit::8})"
-          }
+          # A branch is resolved here, once: the release is built from this commit.
+          REF=$(sed -n 's/^ARG IVRE_REF=//p' images/ivre/Dockerfile)
+          COMMIT=$(git ls-remote https://github.com/ivre/ivre.git "refs/heads/$REF" | cut -f1)
+          COMMIT=${COMMIT:-$REF}
           {
             echo "version=$V"
-            echo "ivre=$(pinned images/ivre/Dockerfile IVRE)"
+            echo "ivre=$COMMIT"
             echo "tools=$(sed -n 's/^ARG \([A-Z_]*\)_VERSION=\(.*\)/\1 \2/p' images/scanner/Dockerfile | tr 'A-Z_' 'a-z-' | paste -sd, | sed 's/,/, /g')"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -99,6 +97,7 @@ jobs:
           platforms: linux/amd64
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
+            IVRE_REF=${{ needs.prepare.outputs.ivre }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.name }},push-by-digest=true,name-canonical=true,push=true
@@ -267,7 +266,7 @@ jobs:
           PREV=$(git tag -l 'v*' | sort -V | tail -1 || true)
           if [ -n "$PREV" ]; then RANGE="${PREV}..HEAD"; else RANGE=""; fi
           {
-            echo "IVRE ${IVRE}. Scanner: ${TOOLS}. linux/amd64."
+            echo "IVRE at commit ${IVRE}. Scanner: ${TOOLS}. linux/amd64."
             echo
             echo '```'
             for f in digests/*.digest; do
