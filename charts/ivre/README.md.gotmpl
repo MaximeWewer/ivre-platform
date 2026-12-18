@@ -1,0 +1,75 @@
+# ivre
+
+{{ template "chart.description" . }}
+
+```bash
+kubectl -n ivre create secret generic ivre-mongodb --from-literal=url='mongodb://ivre:<password>@mongodb.example/ivre?authSource=ivre'
+helm install ivre oci://ghcr.io/maximewewer/charts/ivre -n ivre --set mongodb.existingSecret=ivre-mongodb
+```
+
+## What runs
+
+| Workload | Content |
+| --- | --- |
+| `ivre` | Web interface and API. An init container creates the missing indexes and never deletes data |
+| `ivre-import` | CronJob, with `import.enabled`: imports the runs that the `scanner` image left in a bucket |
+| `ivre-mongodb` | `MongoDBCommunity` resource, with `mongodb.community.enabled` |
+
+No Secret is created by the chart: every password comes from a Secret of yours.
+
+## MongoDB
+
+Either your own MongoDB, with its URL in a Secret, or a replica set created by the [MongoDB Controllers for Kubernetes](https://github.com/mongodb/mongodb-kubernetes):
+
+```yaml
+mongodb:
+  community:
+    enabled: true
+    passwordSecret: ivre-mongodb-password   # key: password
+```
+
+The operator must be installed and must watch the namespace. It writes the URL of the `ivre` user in the Secret `<release>-mongodb-ivre-ivre`, which the pods of IVRE read: they start once it exists.
+
+A URL with a password needs `?authSource=<database>`: IVRE does not default to the database of the URL.
+
+## Single sign-on
+
+```yaml
+web:
+  existingSecret: ivre-web   # key: web-secret, a long random string
+jwt:
+  jwksUrl: https://teleport.example.com/.well-known/jwks.json
+  issuer: teleport.example.com
+  audience: http://ivre.ivre.svc.cluster.local:8080
+  roles: [analysts]
+  adminRoles: [ivre-admins]
+```
+
+Every request then needs a valid token of the proxy, or an API key of IVRE. Without `jwt.jwksUrl`, **anyone who reaches the service reads the results**.
+
+## Import
+
+```yaml
+import:
+  enabled: true
+  s3:
+    endpoint: https://s3.example.com
+    bucket: scan-results
+    existingSecret: ivre-s3   # keys: access-key, secret-key
+```
+
+The key only needs to read the bucket. Imported runs are remembered in MongoDB, so nothing is written to the bucket: set a lifecycle rule on it.
+
+## Isolation
+
+With `networkPolicy.enabled`, the pods of IVRE only reach MongoDB and the DNS, and nobody reaches the web interface. Open what you need:
+
+| Value | For |
+| --- | --- |
+| `networkPolicy.ingressFrom` | The proxy or ingress controller in front of the web interface |
+| `networkPolicy.mongodbEgress` | Your own MongoDB |
+| `networkPolicy.extraEgress` | The public keys of the proxy, and the bucket |
+
+The pods of the `MongoDBCommunity` resource are not covered: they belong to the operator.
+
+{{ template "chart.valuesSection" . }}

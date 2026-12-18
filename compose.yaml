@@ -1,0 +1,62 @@
+# IVRE with MongoDB, for a single host.
+#
+#   docker compose up -d
+#   docker compose --profile import run --rm import
+#
+# The web interface listens on http://127.0.0.1:8080 without authentication:
+# keep it on a loopback address or behind an authenticating proxy.
+
+x-ivre: &ivre
+  image: ${IVRE_IMAGE:-ghcr.io/maximewewer/ivre:latest}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+  environment: &ivre-env
+    IVRE_DB: mongodb://mongodb/ivre
+
+services:
+  mongodb:
+    image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID, DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - mongodb:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Creates the missing indexes, then exits.
+  init:
+    <<: *ivre
+    command: [init]
+    depends_on:
+      mongodb: {condition: service_healthy}
+
+  web:
+    <<: *ivre
+    restart: unless-stopped
+    depends_on:
+      init: {condition: service_completed_successfully}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  # Imports the runs found in ./results, where a scanner wrote with SCAN_OUTPUT_DIR.
+  import:
+    <<: *ivre
+    profiles: [import]
+    command: [import]
+    environment:
+      <<: *ivre-env
+      IVRE_IMPORT_DIR: /results
+    volumes:
+      - ./results:/results:ro
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+volumes:
+  mongodb:

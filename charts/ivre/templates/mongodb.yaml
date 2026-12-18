@@ -1,0 +1,33 @@
+{{- if .Values.mongodb.community.enabled }}
+{{- $name := printf "%s-mongodb" (include "ivre.fullname" .) }}
+{{- $db := .Values.mongodb.community }}
+{{- $spec := dict
+  "type" "ReplicaSet"
+  "members" $db.members
+  "version" $db.version
+  "security" (dict "authentication" (dict "modes" (list "SCRAM")))
+  "users" (list (dict
+    "name" "ivre"
+    "db" "ivre"
+    "passwordSecretRef" (dict "name" (required "mongodb.community.passwordSecret is required" $db.passwordSecret))
+    "scramCredentialsSecretName" (printf "%s-ivre" $name)
+    "roles" (list (dict "name" "readWrite" "db" "ivre"))))
+  "statefulSet" (dict "spec" (dict
+    "template" (dict "spec" (dict "containers" (list (dict "name" "mongod" "resources" $db.resources))))
+    "volumeClaimTemplates" (list (dict
+      "metadata" (dict "name" "data-volume")
+      "spec" (merge
+        (dict "accessModes" (list "ReadWriteOnce") "resources" (dict "requests" (dict "storage" $db.persistence.size)))
+        (ternary (dict "storageClassName" $db.persistence.storageClass) (dict) (ne $db.persistence.storageClass "")))))))
+}}
+# Needs the MongoDB Controllers for Kubernetes. The URL of the `ivre` user lands in the Secret
+# <name>-ivre-ivre.
+apiVersion: mongodbcommunity.mongodb.com/v1
+kind: MongoDBCommunity
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ivre.labels" (dict "root" . "component" "mongodb") | nindent 4 }}
+spec:
+  {{- toYaml (mergeOverwrite $spec $db.extraSpec) | nindent 2 }}
+{{- end }}

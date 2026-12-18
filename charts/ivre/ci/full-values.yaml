@@ -1,0 +1,40 @@
+mongodb:
+  community:
+    enabled: true
+    members: 3
+    passwordSecret: ivre-mongodb-password
+    persistence:
+      storageClass: fast
+    extraSpec:
+      additionalMongodConfig:
+        storage.wiredTiger.engineConfig.journalCompressor: zlib
+web:
+  replicas: 2
+  existingSecret: ivre-web
+jwt:
+  jwksUrl: https://teleport.example.com/.well-known/jwks.json
+  issuer: teleport.example.com
+  audience: http://ivre.ivre.svc.cluster.local:8080
+  roles: [analysts]
+  adminRoles: [ivre-admins]
+import:
+  enabled: true
+  s3:
+    endpoint: https://s3.example.com
+    bucket: scan-results
+    existingSecret: ivre-s3
+extraConfig: |
+  WEB_LIMIT = 50
+ingress:
+  enabled: true
+  className: nginx
+  host: ivre.example.com
+  tlsSecret: ivre-tls
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: teleport}
+  extraEgress:
+    - to:
+        - ipBlock: {cidr: 203.0.113.10/32}
+      ports: [{protocol: TCP, port: 443}]

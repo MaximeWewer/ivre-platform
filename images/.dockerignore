@@ -1,0 +1,6 @@
+*
+!common
+!ivre/app
+!ivre/requirements/requirements.lock
+!scanner/build
+!scanner/app

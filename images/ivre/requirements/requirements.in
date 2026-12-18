@@ -1,0 +1,10 @@
+# Dependencies of IVRE with MongoDB, as listed in its pyproject.toml.
+bottle
+cryptography
+defusedxml
+pymongo>=4.10
+pyOpenSSL>=17.1.0
+regexploit>=1.0,<2
+# Added by this image: WSGI server and single sign-on.
+gunicorn
+PyJWT[crypto]

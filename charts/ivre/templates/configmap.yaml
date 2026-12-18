@@ -1,0 +1,11 @@
+{{- if .Values.extraConfig }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ivre.fullname" . }}
+  labels:
+    {{- include "ivre.labels" (dict "root" . "component" "common") | nindent 4 }}
+data:
+  ivre.conf: |
+    {{- .Values.extraConfig | nindent 4 }}
+{{- end }}

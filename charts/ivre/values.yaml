@@ -1,0 +1,133 @@
+# -- Override the chart name in the labels
+nameOverride: ""
+# -- Override the full name of the resources
+fullnameOverride: ""
+# -- Labels added to every resource
+commonLabels: {}
+
+image:
+  repository: ghcr.io/maximewewer/ivre
+  # -- Defaults to the appVersion of the chart
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+mongodb:
+  # -- Secret that holds the URL of your own MongoDB, such as `mongodb://user:password@host/ivre?authSource=ivre`
+  existingSecret: ""
+  # -- Key of the URL in this Secret
+  secretKey: url
+  # A replica set managed by the MongoDB Controllers for Kubernetes, which must be installed and watch this namespace.
+  community:
+    # -- Create a `MongoDBCommunity` resource and use it
+    enabled: false
+    # -- Version of the MongoDB server
+    version: 8.0.17
+    # -- Members of the replica set
+    members: 1
+    # -- Secret that holds the password of the `ivre` user, under the key `password`
+    passwordSecret: ""
+    persistence:
+      size: 50Gi
+      storageClass: ""
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 4Gi}
+    # -- Merged into the `spec` of the resource
+    extraSpec: {}
+
+web:
+  replicas: 1
+  # -- Worker processes of the web server
+  workers: 2
+  # -- Secret that holds the key `web-secret`, a long random string that signs the sessions.
+  # Turns on the accounts of IVRE: needed by single sign-on and by API keys
+  existingSecret: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 2Gi}
+  service:
+    type: ClusterIP
+    port: 8080
+
+# Single sign-on with the JWT of an authenticating reverse proxy, such as Teleport. On when `jwksUrl` is set.
+# Its address must be opened with `networkPolicy.extraEgress`
+jwt:
+  # -- Public keys of the proxy, such as https://teleport.example.com/.well-known/jwks.json
+  jwksUrl: ""
+  # -- Expected `iss` claim
+  issuer: ""
+  # -- Expected `aud` claim. With Teleport, the URI of the application
+  audience: ""
+  # -- Roles of the proxy that may use IVRE
+  roles: []
+  # -- Roles of the proxy that administer IVRE
+  adminRoles: []
+  # -- Header that holds the token
+  header: Teleport-Jwt-Assertion
+
+# Import of the results that the `scanner` image leaves in a bucket.
+import:
+  enabled: false
+  # -- When to look for new runs
+  schedule: "*/30 * * * *"
+  # -- Number of last runs shown in the web interface
+  viewRuns: 1
+  # -- Days of scan history kept, 0 to keep everything
+  keepDays: 90
+  s3:
+    # -- Such as https://s3.example.com
+    endpoint: ""
+    bucket: ""
+    region: us-east-1
+    # -- Secret that holds the keys `access-key` and `secret-key`. Read access is enough
+    existingSecret: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 2Gi}
+
+# -- Python lines added to the configuration of IVRE, such as `WEB_LIMIT = 50`
+extraConfig: ""
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  # -- Secret of the certificate, in the namespace
+  tlsSecret: ""
+
+networkPolicy:
+  # -- Isolate the pods of IVRE
+  enabled: true
+  # -- Who reaches the web interface, as NetworkPolicy peers. Empty: nobody but `helm test`
+  ingressFrom: []
+  # -- Egress rules to your own MongoDB. Not needed with `mongodb.community.enabled`
+  mongodbEgress: []
+  # -- Other egress rules, as NetworkPolicy egress rules: public keys of the proxy, bucket
+  extraEgress: []
+
+serviceAccount:
+  create: true
+  name: ""
+
+# -- Applied to every pod
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile: {type: RuntimeDefault}
+# -- Applied to every container
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+podAnnotations: {}
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}

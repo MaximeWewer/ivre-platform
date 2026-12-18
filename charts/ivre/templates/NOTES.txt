@@ -1,0 +1,13 @@
+IVRE is starting.
+
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "ivre.fullname" . }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ivre.fullname" . }} 8080:{{ .Values.web.service.port }}
+
+{{- if not .Values.jwt.jwksUrl }}
+
+Single sign-on is off: anyone who reaches the service reads the results.
+{{- end }}
+{{- if not .Values.import.enabled }}
+
+The import is off: set import.enabled and import.s3 to read the runs of the scanner.
+{{- end }}

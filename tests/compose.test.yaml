@@ -1,0 +1,86 @@
+# Test stack: a fixed network to scan, single sign-on with the keys of tests/smoke.py.
+x-scanner: &scanner
+  image: ${SCANNER_IMAGE:-ghcr.io/maximewewer/scanner:latest}
+  read_only: true
+  cap_drop: [ALL]
+  tmpfs: [/tmp, "/work:uid=65532,gid=65532,mode=700"]
+  volumes:
+    - ./tests/scope:/config:ro
+    - results:/results
+  environment: &scanner-env
+    SCAN_OUTPUT_DIR: /results
+    SCAN_SOURCE: test-scanner
+    SCAN_CATEGORIES: test
+    SCAN_PORTS: 8080,27017,9
+  depends_on:
+    web: {condition: service_healthy}
+
+services:
+  mongodb:
+    networks:
+      default: {ipv4_address: 172.31.250.2}
+
+  web:
+    ports: !reset []
+    networks:
+      default: {ipv4_address: 172.31.250.3}
+    environment:
+      IVRE_WEB_SECRET: only-for-the-tests-0123456789abcdef
+      IVRE_JWT_JWKS_URL: http://172.31.250.4:8099/jwks.json
+      IVRE_JWT_ISSUER: https://proxy.example.com
+      IVRE_JWT_AUDIENCE: http://web:8080
+      IVRE_JWT_ROLES: analysts
+      IVRE_JWT_ADMIN_ROLES: ivre-admins
+
+  import:
+    volumes: !override
+      - results:/results:ro
+
+  # Without any capability: connect scan.
+  scanner:
+    <<: *scanner
+    profiles: [scan]
+    security_opt: [no-new-privileges:true]
+
+  # SYN scan: the raw socket capability, held by naabu and Nmap only.
+  scanner-syn:
+    <<: *scanner
+    profiles: [scan]
+    cap_add: [NET_RAW]
+    environment:
+      <<: *scanner-env
+      SCAN_TYPE: syn
+
+  # A target outside of the perimeter: must refuse to start.
+  scanner-outside:
+    <<: *scanner
+    profiles: [scan]
+    volumes:
+      - ./tests/scope/scope.txt:/config/scope.txt:ro
+      - ./tests/scope/outside.txt:/config/targets.txt:ro
+      - results:/results
+
+  test:
+    image: ${IVRE_IMAGE:-ghcr.io/maximewewer/ivre:latest}
+    profiles: [test]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    entrypoint: ["/usr/bin/python3", "/tests/smoke.py"]
+    networks:
+      default: {ipv4_address: 172.31.250.4}
+    environment:
+      IVRE_DB: mongodb://mongodb/ivre
+      IVRE_WEB_SECRET: only-for-the-tests-0123456789abcdef
+    volumes:
+      - ./tests/smoke.py:/tests/smoke.py:ro
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/28
+
+volumes:
+  results:

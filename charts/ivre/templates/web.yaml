@@ -1,0 +1,115 @@
+{{- $name := include "ivre.fullname" . }}
+{{- $labels := dict "root" . "component" "web" }}
+{{- $sso := ne .Values.jwt.jwksUrl "" }}
+{{- if and $sso (not .Values.web.existingSecret) }}
+{{- fail "web.existingSecret is required with jwt.jwksUrl" }}
+{{- end }}
+{{- if and $sso (or (not .Values.jwt.issuer) (not .Values.jwt.audience) (not (concat .Values.jwt.roles .Values.jwt.adminRoles))) }}
+{{- fail "jwt.issuer, jwt.audience and at least one of jwt.roles or jwt.adminRoles are required with jwt.jwksUrl" }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ivre.labels" $labels | nindent 4 }}
+spec:
+  type: {{ .Values.web.service.type }}
+  selector:
+    {{- include "ivre.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.web.service.port }}, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ivre.labels" $labels | nindent 4 }}
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector:
+    matchLabels:
+      {{- include "ivre.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ivre.labels" $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Values.extraConfig | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "ivre.podCommon" . | nindent 6 }}
+      initContainers:
+        # Creates the missing indexes. Never deletes data.
+        - name: init
+          image: {{ include "ivre.image" (dict "root" . "image" .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["init"]
+          env:
+            {{- include "ivre.env" . | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.extraConfig }}
+            - {name: config, mountPath: /config, readOnly: true}
+            {{- end }}
+      containers:
+        - name: web
+          image: {{ include "ivre.image" (dict "root" . "image" .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["web"]
+          env:
+            {{- include "ivre.env" . | nindent 12 }}
+            - {name: IVRE_WEB_WORKERS, value: {{ .Values.web.workers | quote }}}
+            {{- if .Values.web.existingSecret }}
+            - name: IVRE_WEB_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.web.existingSecret }}, key: web-secret}
+            {{- end }}
+            {{- if $sso }}
+            - {name: IVRE_JWT_JWKS_URL, value: {{ .Values.jwt.jwksUrl | quote }}}
+            - {name: IVRE_JWT_ISSUER, value: {{ .Values.jwt.issuer | quote }}}
+            - {name: IVRE_JWT_AUDIENCE, value: {{ .Values.jwt.audience | quote }}}
+            - {name: IVRE_JWT_ROLES, value: {{ join "," (default .Values.jwt.adminRoles .Values.jwt.roles) | quote }}}
+            - {name: IVRE_JWT_ADMIN_ROLES, value: {{ join "," .Values.jwt.adminRoles | quote }}}
+            - {name: IVRE_JWT_HEADER, value: {{ .Values.jwt.header | quote }}}
+            {{- end }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8080}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: shm, mountPath: /dev/shm}
+            {{- if .Values.extraConfig }}
+            - {name: config, mountPath: /config, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
+        {{- if .Values.extraConfig }}
+        - name: config
+          configMap: {name: {{ $name }}}
+        {{- end }}
