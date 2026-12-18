@@ -57,10 +57,12 @@ Names are not accepted, only addresses: a DNS answer cannot move a scan out of t
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SCAN_STAGES` | `ports,names,services,web,tls` | Add `vulns` for Nuclei |
+| `SCAN_STAGES` | `ports,names,services,web,tls` | Add `udp` for the UDP services (needs `SCAN_TYPE=syn`) and `vulns` for Nuclei |
 | `SCAN_TYPE` | `connect` | `syn` is faster and lighter for the targets, see below |
 | `SCAN_PORTS` | `top-1000` | `top-100`, `top-1000`, `full` or a list such as `22,80,443,8000-8100` |
 | `SCAN_RATE` | `1000` | Packets per second of the port scan |
+| `SCAN_RETRIES` | `3` | Times naabu sends each probe; `1` for a wide and fast scan |
+| `SCAN_UDP_PORTS` | 20 exposed services | Ports of the `udp` stage: DNS, NTP, SNMP, TFTP, NetBIOS, IKE, SSDP, memcached and others. Only the ports that answer are reported |
 | `SCAN_RESOLVERS` | those of `/etc/resolv.conf` | DNS servers of the `names` stage. The public resolvers built in dnsx are never used |
 | `SCAN_WEB_RATE` | `50` | Requests per second of dnsx, httpx and tlsx |
 | `SCAN_NUCLEI_RATE` | `150` | Requests per second of Nuclei |
@@ -68,7 +70,7 @@ Names are not accepted, only addresses: a DNS answer cannot move a scan out of t
 | `SCAN_MAX_HOURS` | `12` | A longer run is stopped |
 | `SCAN_USER_AGENT` | `ivre-platform-scanner` | Tell the owners of the targets who scans them |
 | `SCAN_SOURCE`, `SCAN_CATEGORIES` | `scanner`, none | Name of the scanner and labels of the results in IVRE |
-| `SCAN_NMAP_SCRIPTS` | `ssl-cert,ssh-hostkey,http-title,http-server-header` | Scripts of Nmap |
+| `SCAN_NMAP_SCRIPTS` | `ssl-cert,ssh-hostkey,http-title,http-server-header,smb-protocols` | Scripts of Nmap |
 | `SCAN_NUCLEI_SEVERITY` | `medium,high,critical` | Severities run by Nuclei |
 | `SCAN_OUTPUT_DIR` | | Write the results in a directory instead of a bucket. `/results` is ready for a named volume; a host directory must be writable by the user 65532 |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | | Bucket of the results. The key only needs to write objects |

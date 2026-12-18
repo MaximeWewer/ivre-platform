@@ -28,6 +28,7 @@ for image in "$IVRE_IMAGE" "$SCANNER_IMAGE"; do
 done
 
 compose up -d --wait mongodb web
+compose up -d udp-target
 
 # Nothing may be sent when a target is outside of the perimeter.
 if compose run --rm scanner-outside run; then echo "a target outside of the perimeter was accepted"; exit 1; fi

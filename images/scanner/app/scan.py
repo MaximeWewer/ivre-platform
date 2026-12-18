@@ -12,11 +12,14 @@ Files:
 Settings:
     SCAN_SOURCE            name of this scanner in IVRE, "scanner" by default
     SCAN_CATEGORIES        categories given to the results, comma separated
-    SCAN_STAGES            ports,names,services,web,tls by default; add "vulns" for Nuclei
+    SCAN_STAGES            ports,names,services,web,tls by default; add "udp" for the UDP services
+                           (needs SCAN_TYPE=syn) and "vulns" for Nuclei
     SCAN_TYPE              "connect", the default, or "syn": needs the NET_RAW capability and
                            no "no-new-privileges" option
     SCAN_PORTS             "top-100", "top-1000" (default), "full" or a list such as "22,80,443,8000-8100"
     SCAN_RATE              packets per second of the port scan, 1000 by default
+    SCAN_RETRIES           times naabu sends each probe, 3 by default; 1 for a wide and fast scan
+    SCAN_UDP_PORTS         ports of the "udp" stage, the most exposed UDP services by default
     SCAN_RESOLVERS         DNS servers of the "names" stage, comma separated; the ones of
                            /etc/resolv.conf by default
     SCAN_WEB_RATE          requests per second of httpx and tlsx, 50 by default
@@ -24,7 +27,8 @@ Settings:
     SCAN_MAX_ADDRESSES     refuse a perimeter larger than this, 65536 by default
     SCAN_MAX_HOURS         stop a run after this time, 12 by default
     SCAN_USER_AGENT        User-Agent of the web stages
-    SCAN_NMAP_SCRIPTS      scripts of Nmap, "ssl-cert,ssh-hostkey,http-title,http-server-header" by default
+    SCAN_NMAP_SCRIPTS      scripts of Nmap, "ssl-cert,ssh-hostkey,http-title,http-server-header,smb-protocols"
+                           by default
     SCAN_NUCLEI_SEVERITY   "medium,high,critical" by default
     SCAN_OUTPUT_DIR        write the results in this directory instead of a bucket
     S3_*                   see s3.py
@@ -44,15 +48,19 @@ import signal
 import subprocess  # nosec B404: fixed commands, no shell
 import sys
 import time
+import xml.etree.ElementTree as ET  # nosec B405: reads the output of Nmap only
 
 CONFIG = '/config'
 WORK = '/work'
 TEMPLATES = '/opt/nuclei-templates'
-STAGES = ('ports', 'names', 'services', 'web', 'tls', 'vulns')
+STAGES = ('ports', 'udp', 'names', 'services', 'web', 'tls', 'vulns')
 DEFAULT_STAGES = 'ports,names,services,web,tls'
 # Never run, whatever the settings.
 NUCLEI_EXCLUDED_TAGS = 'dos,intrusive,fuzz,fuzzing,bruteforce,brute-force,oast'
 PORTS_PER_NMAP_RUN = 200
+# DNS, DHCP, TFTP, RPC, NTP, NetBIOS, SNMP, IKE, syslog, RIP, IPMI, OpenVPN, MS-SQL, SSDP, NFS, WS-Discovery,
+# IPsec NAT-T, SIP, mDNS, memcached.
+UDP_PORTS = '53,67,69,111,123,137,161,500,514,520,623,1194,1434,1900,2049,3702,4500,5060,5353,11211'
 # Copies of naabu and Nmap that hold the raw socket capability.
 RAW = '/opt/raw'
 
@@ -116,15 +124,19 @@ def setting(name, default, minimum, maximum):
     return value
 
 
+def check_ports(name, value):
+    for part in value.split(','):
+        low, _, high = part.partition('-')
+        if not (low.isdigit() and (not high or high.isdigit()) and 1 <= int(low) <= int(high or low) <= 65535):
+            raise Refused(f'{name}: invalid value: {part}')
+    return value
+
+
 def parse_ports(value):
     """Options of naabu for a port selection."""
     if value in ('top-100', 'top-1000', 'full'):
         return ['-top-ports', value.removeprefix('top-')]
-    for part in value.split(','):
-        low, _, high = part.partition('-')
-        if not (low.isdigit() and (not high or high.isdigit()) and 1 <= int(low) <= int(high or low) <= 65535):
-            raise Refused(f'SCAN_PORTS: invalid value: {part}')
-    return ['-port', value]
+    return ['-port', check_ports('SCAN_PORTS', value)]
 
 
 class Settings:
@@ -154,12 +166,16 @@ class Settings:
             raise Refused('SCAN_TYPE: "syn" or "connect"')
         self.ports = parse_ports(os.environ.get('SCAN_PORTS') or 'top-1000')
         self.rate = setting('SCAN_RATE', 1000, 1, 100000)
+        self.retries = setting('SCAN_RETRIES', 3, 1, 10)
+        self.udp_ports = check_ports('SCAN_UDP_PORTS', os.environ.get('SCAN_UDP_PORTS') or UDP_PORTS)
+        if 'udp' in self.stages and self.scan_type != 'syn':
+            raise Refused('SCAN_STAGES: "udp" needs SCAN_TYPE=syn')
         self.resolvers = read_resolvers()
         self.web_rate = setting('SCAN_WEB_RATE', 50, 1, 5000)
         self.nuclei_rate = setting('SCAN_NUCLEI_RATE', 150, 1, 5000)
         self.deadline = time.monotonic() + 3600 * setting('SCAN_MAX_HOURS', 12, 1, 168)
         self.user_agent = os.environ.get('SCAN_USER_AGENT') or 'ivre-platform-scanner'
-        self.nmap_scripts = os.environ.get('SCAN_NMAP_SCRIPTS') or 'ssl-cert,ssh-hostkey,http-title,http-server-header'
+        self.nmap_scripts = os.environ.get('SCAN_NMAP_SCRIPTS') or 'ssl-cert,ssh-hostkey,http-title,http-server-header,smb-protocols'
         self.severity = os.environ.get('SCAN_NUCLEI_SEVERITY') or 'medium,high,critical'
         self.output_dir = os.environ.get('SCAN_OUTPUT_DIR')
         self.bucket = None
@@ -217,6 +233,7 @@ def stage_ports(settings, folder):
     write_list(targets, settings.targets)
     output = os.path.join(folder, 'ports.jsonl')
     command = [settings.program('naabu'), '-list', targets, *settings.ports, '-Pn', '-rate', str(settings.rate),
+               '-retries', str(settings.retries),
                '-scan-type', 's' if settings.scan_type == 'syn' else 'c',
                '-json', '-output', output, '-silent', '-no-color', '-disable-update-check']
     if settings.exclude:
@@ -236,6 +253,38 @@ def stage_ports(settings, folder):
                 if settings.allowed(address) and 1 <= port <= 65535:
                     found.setdefault(address, set()).add(port)
     return found
+
+
+def stage_udp(settings, folder):
+    """UDP services, with Nmap: the ports that answer, then what answers. Returns the files and the hosts."""
+    targets = os.path.join(folder, 'targets.txt')
+    env = dict(os.environ, NMAP_PRIVILEGED='1')
+    common = [settings.program('nmap'), '-n', '-Pn', '-sU', '--max-rate', str(settings.rate), '--max-retries', '1']
+    discovery = os.path.join(folder, 'udp-discovery.xml')
+    command = [*common, '-T4', '-p', settings.udp_ports, '-iL', targets, '-oX', discovery]
+    if settings.exclude:
+        command += ['--excludefile', os.path.join(folder, 'exclude.txt')]
+    run(settings, 'udp', command, env=env)
+    # Without an answer a UDP port is "open|filtered": only the ones that answered are kept.
+    found = {}
+    for host in ET.parse(discovery).getroot().iter('host'):  # nosec B314
+        address = next((a.get('addr') for a in host.iter('address') if a.get('addrtype') in ('ipv4', 'ipv6')), '')
+        ports = {int(port.get('portid')) for port in host.iter('port')
+                 if port.find('state') is not None and port.find('state').get('state') == 'open'}
+        if ports and settings.allowed(address):
+            found[address] = ports
+    groups = {}
+    for address, ports in found.items():
+        groups.setdefault(tuple(sorted(ports)), []).append(address)
+    files = []
+    for number, (ports, addresses) in enumerate(sorted(groups.items()), 1):
+        hosts = os.path.join(folder, f'udp-hosts-{number}.txt')
+        write_list(hosts, sorted(addresses))
+        output = os.path.join(folder, f'nmap-udp-{number:05d}.xml')
+        run(settings, 'udp', [*common, '-sV', '--version-intensity', '2', '-p', ','.join(map(str, ports)),
+                              '-iL', hosts, '-oX', output], env=env)
+        files.append(output)
+    return files, len(found)
 
 
 def stage_names(settings, folder, found):
@@ -370,6 +419,10 @@ def scan(settings):
     log('ports', hosts=len(found), ports=sum(map(len, found.values())))
     outputs = []
     web_output = None
+    if 'udp' in settings.stages:
+        udp_outputs, udp_hosts = stage_udp(settings, folder)
+        outputs += udp_outputs
+        log('udp', hosts=udp_hosts)
     if found:
         if 'names' in settings.stages:
             outputs.append(stage_names(settings, folder, found))

@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 WEB = 'http://web:8080'
 TARGET = '172.31.250.3'
+UDP_TARGET = '172.31.250.5'
 KEY = ec.generate_private_key(ec.SECP256R1())
 # A new key at each start: a new name, so that the web server fetches it.
 KEY_ID = secrets.token_hex(8)
@@ -98,6 +99,10 @@ def test_results(step):
     check('source kept', host.get('source') == ['test-scanner'] or host.get('source') == 'test-scanner', str(host.get('source')))
     runs = [category for category in host.get('categories', []) if category.startswith('run-')]
     check('one run in the view', len(runs) == 1, str(runs))
+    if step == 'second':
+        udp = [port['port'] for port in hosts.get(UDP_TARGET, {}).get('ports', [])
+               if port.get('protocol') == 'udp' and port.get('state_state') == 'open']
+        check('UDP service found', udp == [5353], f'{sorted(hosts)} {udp}')
 
     from ivre.db import db  # pylint: disable=import-outside-toplevel
 
