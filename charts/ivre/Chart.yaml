@@ -3,9 +3,9 @@ name: ivre
 description: IVRE, the network recon framework, with its web interface, single sign-on and the import of scan results from a bucket. Distroless, non-root, MongoDB from an operator or your own.
 type: application
 # Stamped by release-charts.yml, do not bump it by hand.
-version: 0.0.0
+version: 2026.12.1
 # Release of the images of this repository, stamped as well: the last one.
-appVersion: "0.0.0"
+appVersion: "2026.12.1"
 kubeVersion: ">=1.28.0-0"
 keywords: [ivre, nmap, nuclei, attack-surface, easm]
 home: https://github.com/MaximeWewer/ivre-platform
