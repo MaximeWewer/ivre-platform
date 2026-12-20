@@ -25,7 +25,9 @@ Settings:
     SCAN_WEB_RATE          requests per second of httpx and tlsx, 50 by default
     SCAN_NUCLEI_RATE       requests per second of Nuclei, 150 by default
     SCAN_MAX_ADDRESSES     refuse a perimeter larger than this, 65536 by default
-    SCAN_MAX_HOURS         stop a run after this time, 12 by default
+    SCAN_MAX_HOURS         stop a run after this time, 12 by default; what is finished is published
+    SCAN_NMAP_PARALLEL     runs of Nmap at the same time for the services, 4 by default; they share SCAN_RATE
+    SCAN_MAX_HOST_PORTS    ports kept for a host that answers on more of them, 256 by default
     SCAN_USER_AGENT        User-Agent of the web stages
     SCAN_NMAP_SCRIPTS      scripts of Nmap, "ssl-cert,ssh-hostkey,http-title,http-server-header,smb-protocols"
                            by default
@@ -36,9 +38,11 @@ Settings:
 /work and /tmp must be writable; nothing else is written.
 
 A run stops before any packet is sent when a target is outside of the perimeter.
-A stopped or failed run leaves no manifest: IVRE ignores it.
+A stopped or failed run leaves no manifest: IVRE ignores it. A run out of time publishes
+its finished stages, with "partial" in the manifest.
 """
 
+import concurrent.futures
 import datetime
 import hashlib
 import ipaddress
@@ -64,7 +68,7 @@ UDP_PORTS = '53,67,69,111,123,137,161,500,514,520,623,1194,1434,1900,2049,3702,4
 # Copies of naabu and Nmap that hold the raw socket capability.
 RAW = '/opt/raw'
 
-child = None
+children = set()
 
 
 class Refused(Exception):
@@ -173,6 +177,8 @@ class Settings:
         self.resolvers = read_resolvers()
         self.web_rate = setting('SCAN_WEB_RATE', 50, 1, 5000)
         self.nuclei_rate = setting('SCAN_NUCLEI_RATE', 150, 1, 5000)
+        self.parallel = setting('SCAN_NMAP_PARALLEL', 4, 1, 16)
+        self.max_host_ports = setting('SCAN_MAX_HOST_PORTS', 256, 1, 65535)
         self.deadline = time.monotonic() + 3600 * setting('SCAN_MAX_HOURS', 12, 1, 168)
         self.user_agent = os.environ.get('SCAN_USER_AGENT') or 'ivre-platform-scanner'
         self.nmap_scripts = os.environ.get('SCAN_NMAP_SCRIPTS') or 'ssl-cert,ssh-hostkey,http-title,http-server-header,smb-protocols'
@@ -196,12 +202,18 @@ class Settings:
         return inside(host, self.targets) and not inside(host, self.exclude)
 
 
+class OutOfTime(Refused):
+    """SCAN_MAX_HOURS is reached: the run stops and publishes what is finished."""
+
+    def __init__(self):
+        super().__init__('SCAN_MAX_HOURS reached')
+
+
 def run(settings, name, command, **options):
     """Run a tool until its end, the deadline or a stop request."""
-    global child  # pylint: disable=global-statement
     remaining = settings.deadline - time.monotonic()
     if remaining <= 0:
-        raise Refused('SCAN_MAX_HOURS reached')
+        raise OutOfTime
     started = time.monotonic()
     try:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,  # nosec B603
@@ -209,14 +221,14 @@ def run(settings, name, command, **options):
     except PermissionError:
         raise Refused(f'{name}: not allowed to start; a SYN scan needs the NET_RAW capability') from None
     with process:
-        child = process
+        children.add(process)
         try:
             _, errors = process.communicate(timeout=remaining)
         except subprocess.TimeoutExpired:
             process.kill()
-            raise Refused('SCAN_MAX_HOURS reached') from None
+            raise OutOfTime from None
         finally:
-            child = None
+            children.discard(process)
     if process.returncode:
         raise Refused(f'{name} failed ({process.returncode}): {errors.strip()[-500:]}')
     log('stage', name=name, seconds=round(time.monotonic() - started))
@@ -255,8 +267,8 @@ def stage_ports(settings, folder):
     return found
 
 
-def stage_udp(settings, folder):
-    """UDP services, with Nmap: the ports that answer, then what answers. Returns the files and the hosts."""
+def stage_udp(settings, folder, outputs):
+    """UDP services, with Nmap: the ports that answer, then what answers. Returns the number of hosts."""
     targets = os.path.join(folder, 'targets.txt')
     env = dict(os.environ, NMAP_PRIVILEGED='1')
     common = [settings.program('nmap'), '-n', '-Pn', '-sU', '--max-rate', str(settings.rate), '--max-retries', '1']
@@ -276,15 +288,14 @@ def stage_udp(settings, folder):
     groups = {}
     for address, ports in found.items():
         groups.setdefault(tuple(sorted(ports)), []).append(address)
-    files = []
     for number, (ports, addresses) in enumerate(sorted(groups.items()), 1):
         hosts = os.path.join(folder, f'udp-hosts-{number}.txt')
         write_list(hosts, sorted(addresses))
         output = os.path.join(folder, f'nmap-udp-{number:05d}.xml')
         run(settings, 'udp', [*common, '-sV', '--version-intensity', '2', '-p', ','.join(map(str, ports)),
                               '-iL', hosts, '-oX', output], env=env)
-        files.append(output)
-    return files, len(found)
+        outputs.append(output)
+    return len(found)
 
 
 def stage_names(settings, folder, found):
@@ -301,27 +312,43 @@ def stage_names(settings, folder, found):
     return output
 
 
-def stage_services(settings, folder, found):
+def stage_services(settings, folder, found, outputs):
     """Service of each open port, with Nmap: one run per group of hosts with the same ports."""
     groups = {}
     for address, ports in found.items():
         groups.setdefault((ipaddress.ip_address(address).version, tuple(sorted(ports))), []).append(address)
-    files = []
     env = dict(os.environ, NMAP_PRIVILEGED='1') if settings.scan_type == 'syn' else None
+    # The runs share the rate: together they stay under SCAN_RATE.
+    rate = max(1, settings.rate // settings.parallel)
+    jobs = []
     for number, ((version, ports), addresses) in enumerate(sorted(groups.items()), 1):
         hosts = os.path.join(folder, f'hosts-{number}.txt')
         write_list(hosts, sorted(addresses))
         for start in range(0, len(ports), PORTS_PER_NMAP_RUN):
             output = os.path.join(folder, f'nmap-{number:05d}-{start // PORTS_PER_NMAP_RUN}.xml')
             command = [settings.program('nmap'), '-n', '-Pn', '-sS' if settings.scan_type == 'syn' else '-sT', '-sV',
-                       '--script', settings.nmap_scripts, '--max-rate', str(settings.rate),
+                       '--script', settings.nmap_scripts, '--max-rate', str(rate),
                        '-p', ','.join(map(str, ports[start:start + PORTS_PER_NMAP_RUN])),
                        '-iL', hosts, '-oX', output]
             if version == 6:
                 command.append('-6')
-            run(settings, 'services', command, env=env)
-            files.append(output)
-    return files
+            jobs.append((output, command))
+
+    def work(job):
+        run(settings, 'services', job[1], env=env)
+        return job[0]
+
+    error = None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=settings.parallel) as pool:
+        for future in [pool.submit(work, job) for job in jobs]:
+            try:
+                outputs.append(future.result())
+            except Refused as refused:
+                # Out of time: the finished runs are kept. Any other error wins.
+                if error is None or not isinstance(refused, OutOfTime):
+                    error = refused
+    if error:
+        raise error
 
 
 def endpoints(found):
@@ -380,7 +407,7 @@ def stage_vulns(settings, folder, web_output):
     return output
 
 
-def publish(settings, run_id, started, paths):
+def publish(settings, run_id, started, paths, partial=False):
     """Write the result files, then the manifest that marks the run as finished."""
     files = []
     for path in paths:
@@ -393,7 +420,7 @@ def publish(settings, run_id, started, paths):
         files.append({'name': name, 'sha256': hashlib.sha256(content).hexdigest(), 'size': len(content)})
     manifest = {'version': 1, 'run': run_id, 'source': settings.source, 'categories': settings.categories,
                 'started': started, 'finished': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
-                'stages': settings.stages, 'files': files}
+                'stages': settings.stages, 'partial': partial, 'files': files}
     store(settings, run_id, 'manifest.json', json.dumps(manifest, indent=1).encode())
     return files
 
@@ -408,6 +435,16 @@ def store(settings, run_id, name, content):
         handle.write(content)
 
 
+def limit_ports(settings, found):
+    """A host that answers on every port hides nothing more behind them: its lowest ports are kept."""
+    crowded = {address: len(ports) for address, ports in found.items() if len(ports) > settings.max_host_ports}
+    for address in crowded:
+        found[address] = set(sorted(found[address])[:settings.max_host_ports])
+    if crowded:
+        log('crowded', hosts=len(crowded), ports=sum(crowded.values()), kept=settings.max_host_ports,
+            addresses=sorted(crowded)[:50])
+
+
 def scan(settings):
     now = datetime.datetime.now(datetime.timezone.utc)
     run_id = now.strftime('%Y%m%dT%H%M%SZ')
@@ -415,33 +452,38 @@ def scan(settings):
     os.makedirs(folder)
     log('start', run=run_id, addresses=settings.size, stages=settings.stages, type=settings.scan_type)
 
+    # Without the ports there is nothing to publish: out of time here, the run fails.
     found = stage_ports(settings, folder)
     log('ports', hosts=len(found), ports=sum(map(len, found.values())))
+    limit_ports(settings, found)
     outputs = []
-    web_output = None
-    if 'udp' in settings.stages:
-        udp_outputs, udp_hosts = stage_udp(settings, folder)
-        outputs += udp_outputs
-        log('udp', hosts=udp_hosts)
-    if found:
-        if 'names' in settings.stages:
-            outputs.append(stage_names(settings, folder, found))
-        if 'services' in settings.stages:
-            outputs += stage_services(settings, folder, found)
-        if 'web' in settings.stages or 'vulns' in settings.stages:
-            web_output = stage_web(settings, folder, found)
-            outputs.append(web_output)
-        if 'tls' in settings.stages:
-            outputs.append(stage_tls(settings, folder, found))
-        if 'vulns' in settings.stages:
-            outputs.append(stage_vulns(settings, folder, web_output))
-    files = publish(settings, run_id, now.isoformat(timespec='seconds'), outputs)
-    log('end', run=run_id, files=len(files), hosts=len(found))
+    partial = False
+    try:
+        if 'udp' in settings.stages:
+            log('udp', hosts=stage_udp(settings, folder, outputs))
+        if found:
+            web_output = None
+            if 'names' in settings.stages:
+                outputs.append(stage_names(settings, folder, found))
+            if 'services' in settings.stages:
+                stage_services(settings, folder, found, outputs)
+            if 'web' in settings.stages or 'vulns' in settings.stages:
+                web_output = stage_web(settings, folder, found)
+                outputs.append(web_output)
+            if 'tls' in settings.stages:
+                outputs.append(stage_tls(settings, folder, found))
+            if 'vulns' in settings.stages:
+                outputs.append(stage_vulns(settings, folder, web_output))
+    except OutOfTime:
+        partial = True
+        log('deadline', reason='SCAN_MAX_HOURS reached: the finished stages are published')
+    files = publish(settings, run_id, now.isoformat(timespec='seconds'), outputs, partial)
+    log('end', run=run_id, files=len(files), hosts=len(found), partial=partial)
 
 
 def stop(signum, _frame):
-    if child is not None:
-        child.kill()
+    for process in list(children):
+        process.kill()
     log('stopped', signal=signum)
     sys.exit(143)
 

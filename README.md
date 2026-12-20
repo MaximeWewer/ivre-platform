@@ -67,7 +67,9 @@ Names are not accepted, only addresses: a DNS answer cannot move a scan out of t
 | `SCAN_WEB_RATE` | `50` | Requests per second of dnsx, httpx and tlsx |
 | `SCAN_NUCLEI_RATE` | `150` | Requests per second of Nuclei |
 | `SCAN_MAX_ADDRESSES` | `65536` | A larger perimeter is refused |
-| `SCAN_MAX_HOURS` | `12` | A longer run is stopped |
+| `SCAN_MAX_HOURS` | `12` | A longer run is stopped: the finished stages are published, the manifest says `partial` |
+| `SCAN_NMAP_PARALLEL` | `4` | Runs of Nmap at the same time for the services; they share `SCAN_RATE` |
+| `SCAN_MAX_HOST_PORTS` | `256` | Ports kept for a host that answers on more of them (lowest first) |
 | `SCAN_USER_AGENT` | `ivre-platform-scanner` | Tell the owners of the targets who scans them |
 | `SCAN_SOURCE`, `SCAN_CATEGORIES` | `scanner`, none | Name of the scanner and labels of the results in IVRE |
 | `SCAN_NMAP_SCRIPTS` | `ssl-cert,ssh-hostkey,http-title,http-server-header,smb-protocols` | Scripts of Nmap |
@@ -79,7 +81,7 @@ Names are not accepted, only addresses: a DNS answer cannot move a scan out of t
 
 **Nuclei.** The templates are frozen in the image and never updated at run time. Only the HTTP templates are shipped. The tags `dos`, `intrusive`, `fuzz`, `fuzzing`, `bruteforce` and `oast` are always excluded, and the public callback server is off. A full run takes several minutes per web server.
 
-**Stopping.** `docker stop` ends a run at once. A stopped or failed run leaves no manifest. The scanner logs one JSON line per event.
+**Stopping.** `docker stop` ends a run at once. A stopped or failed run leaves no manifest; a run out of time before the end of the port scan fails too. The scanner logs one JSON line per event.
 
 ## IVRE image
 
