@@ -85,8 +85,13 @@ def test_access():
 
 
 def test_results(step):
-    status, body, _ = get('/cgi/view?limit=50', as_user())
-    check('results readable', status == 200)
+    # The web server waits 30 seconds between two fetches of the keys: a new key may be refused meanwhile.
+    for _ in range(9):
+        status, body, _ = get('/cgi/view?limit=50', as_user())
+        if status != 403:
+            break
+        time.sleep(5)
+    check('results readable', status == 200, str(status))
     hosts = {host['addr']: host for host in json.loads(body)}
     check('target in the view', TARGET in hosts, str(sorted(hosts)))
     host = hosts[TARGET]
