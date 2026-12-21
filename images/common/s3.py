@@ -7,12 +7,14 @@ Settings come from the environment:
     S3_REGION        "us-east-1" by default
     S3_ACCESS_KEY    access key
     S3_SECRET_KEY    secret key
+    S3_ATTEMPTS      tries per request, 8 by default (server and network errors only)
 """
 
 import datetime
 import hashlib
 import hmac
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,7 +24,9 @@ EMPTY_SHA256 = hashlib.sha256(b'').hexdigest()
 
 
 class S3Error(Exception):
-    pass
+    def __init__(self, message, transient=False):
+        super().__init__(message)
+        self.transient = transient
 
 
 def _sign(key, message):
@@ -44,8 +48,19 @@ class Bucket:
         self.access_key = env['S3_ACCESS_KEY']
         self.secret_key = env['S3_SECRET_KEY']
         self.timeout = int(env.get('S3_TIMEOUT') or 60)
+        self.attempts = max(1, int(env.get('S3_ATTEMPTS') or 8))
 
     def _request(self, method, key='', query=None, body=b''):
+        """Send a request, again after 2, 4, 8... seconds (60 at most) on a server or network error."""
+        for attempt in range(1, self.attempts + 1):
+            try:
+                return self._send(method, key, query, body)
+            except S3Error as error:
+                if not error.transient or attempt == self.attempts:
+                    raise
+            time.sleep(min(2 ** attempt, 60))
+
+    def _send(self, method, key, query, body):
         now = datetime.datetime.now(datetime.timezone.utc)
         amz_date = now.strftime('%Y%m%dT%H%M%SZ')
         day = now.strftime('%Y%m%d')
@@ -73,9 +88,11 @@ class Bucket:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:  # nosec B310: scheme checked
                 return response.read()
         except urllib.error.HTTPError as error:
-            raise S3Error(f'{method} {key or "bucket"}: HTTP {error.code}') from None
+            raise S3Error(f'{method} {key or "bucket"}: HTTP {error.code}',
+                          transient=error.code == 429 or error.code >= 500) from None
         except (urllib.error.URLError, OSError) as error:
-            raise S3Error(f'{method} {key or "bucket"}: {getattr(error, "reason", error)}') from None
+            raise S3Error(f'{method} {key or "bucket"}: {getattr(error, "reason", error)}',
+                          transient=True) from None
 
     def list(self, prefix=''):
         """Keys under a prefix, in lexical order."""
